@@ -1,51 +1,45 @@
+import { chromeButton, muteButton } from '../../ui/buttons.js';
+import { el, picture, place } from '../../ui/dom.js';
+import { HOUSE, PLAY, STAR, STAR_EMPTY } from '../../ui/icons.js';
 import { onActivate } from '../input/pointer.js';
-import { renderMuteButton } from '../../ui/MuteButton.js';
-import { renderCustomer } from '../../ui/Customer.js';
-import { sceneryMarkup } from '../../ui/Scenery.js';
+import { paradeLayout } from '../layout.js';
 
-export function renderParadeScreen(root, ctx, params = {}) {
-  const people = params.customers?.length ? params.customers : [];
-  let done = false;
-  let timer = 0;
-  root.replaceChildren();
-  const screen = document.createElement('div');
-  screen.className = 'screen parade-screen';
-  screen.innerHTML = sceneryMarkup();
-  const chrome = document.createElement('div');
-  chrome.className = 'chrome';
-  chrome.appendChild(renderMuteButton({
-    muted: ctx.save.settings.muted,
-    onToggle: () => ctx.toggleMute(),
+const STAY_MS = 7000;
+
+/** The end of a visit: everyone has ice cream, and the card earns a star. */
+export function renderParadeScreen(root, ctx, { mode, people }) {
+  const back = () => ctx.go('map');
+  const earned = ctx.save.progress.modeStars[ctx.save.levels.current][mode];
+  const stars = el('parade-stars');
+  stars.innerHTML = [1, 2, 3].map((n) => (n <= earned ? STAR : STAR_EMPTY)).join('');
+  stars.children[earned - 1].classList.add('is-new');
+  const crowd = people.map(({ customer, flavour }) => el('parade-person', {
+    kids: [
+      picture(`customer-${customer}-happy`),
+      el('served-cone', { kids: [picture('cone', 'served-base'), picture(`scoop-${flavour}`, 'served-scoop')] }),
+    ],
   }));
-  const main = document.createElement('div');
-  main.className = 'parade-main';
-  const track = document.createElement('div');
-  track.className = 'parade-track';
-  track.setAttribute('aria-label', 'Ice cream parade');
-  people.forEach((person) => {
-    const fig = document.createElement('div');
-    fig.className = 'parade-customer';
-    renderCustomer(fig, { ...person, leaving: false });
-    track.appendChild(fig);
-  });
-  const note = document.createElement('div');
-  note.className = 'sparkle-note';
-  note.textContent = '✦ ✦ ✦';
-  main.append(note, track);
-  screen.append(chrome, main);
-  root.appendChild(screen);
+  crowd.push(el('parade-person is-gull', { kids: [picture('seagull-catch')] }));
+  const next = el('next-btn', { tag: 'button', label: 'Play again' });
+  next.innerHTML = PLAY;
+  const home = chromeButton(HOUSE, 'Home', back);
+  const mute = muteButton(ctx);
+  const confetti = el('confetti', { kids: Array.from({ length: 6 }, () => picture('sprinkles')) });
+  onActivate(next, back);
+  root.append(confetti, stars, ...crowd, next, home, mute);
+  ctx.sound.play('fanfare');
+  ctx.later(() => ctx.sound.say('Hooray! Ice cream for everyone!'), 1500);
+  ctx.later(back, STAY_MS);
 
-  function finish() {
-    if (done) return;
-    done = true;
-    clearTimeout(timer);
-    ctx.go('map', { bounce: params.bounce || null });
-  }
-
-  timer = setTimeout(finish, ctx.reduceMotion() ? 700 : 4000);
-  onActivate(screen, finish);
-  return () => {
-    done = true;
-    clearTimeout(timer);
+  return {
+    resize() {
+      const { w, h } = ctx.size();
+      const layout = paradeLayout(w, h);
+      place(home, layout.home);
+      place(mute, layout.mute);
+      place(stars, layout.stars);
+      place(next, layout.next);
+      crowd.forEach((person, i) => place(person, layout.people[i]));
+    },
   };
 }

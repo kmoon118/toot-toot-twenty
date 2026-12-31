@@ -1,82 +1,52 @@
 import { describe, expect, it } from 'vitest';
-import { emptyProgress, endVisit, isUnlocked, recommendedMode, recordSolve } from '../src/game/progress.js';
+import { endVisit, normalizeProgress, recordSolve, startFromOldSave } from '../src/game/progress.js';
 
-function withRecent(progress, mode, tries) {
-  let next = progress;
-  for (const value of tries) next = recordSolve(next, mode, value);
-  return next;
-}
+const after = (tries, substage = 'a') => {
+  let progress = { ...normalizeProgress(), substage: { 1: 'a', 2: substage, 3: 'a', 4: 'a' } };
+  for (const n of tries) progress = recordSolve(progress, 2, n);
+  return endVisit(progress, 2, 'plop');
+};
 
-describe('band moves', () => {
-  it('moves up after five of the last six were fast, and only at the end of a visit', () => {
-    let progress = withRecent(emptyProgress(), 'plop', [1, 1, 1, 1, 2, 1]);
-    expect(progress.band.plop).toBe('A');
-    const ended = endVisit(progress, 'plop');
-    expect(ended.changes.up).toEqual(['plop']);
-    expect(ended.progress.band.plop).toBe('B');
-    expect(ended.progress.recent.plop).toEqual([]);
-    expect(ended.progress.visits.plop).toBe(1);
+describe('steps inside a level', () => {
+  it('moves up after four good answers out of five and starts counting afresh', () => {
+    const next = after([1, 2, 4, 1, 1]);
+    expect(next.substage).toEqual({ 1: 'a', 2: 'b', 3: 'a', 4: 'a' });
+    expect(next.recentTries[2]).toEqual([]);
   });
 
-  it('moves down after two reveals in the last four', () => {
-    let progress = emptyProgress();
-    progress.band.plop = 'B';
-    progress = withRecent(progress, 'plop', [4, 1, 4, 1]);
-    const ended = endVisit(progress, 'plop');
-    expect(ended.changes.down).toEqual(['plop']);
-    expect(ended.progress.band.plop).toBe('A');
+  it('stays, steps back, and never leaves the ladder', () => {
+    expect(after([1, 1, 3, 3, 1], 'b').substage[2]).toBe('b');
+    expect(after([1, 1, 4, 4, 1], 'b').substage[2]).toBe('a');
+    expect(after([4, 4, 4, 4, 4], 'a').substage[2]).toBe('a');
+    expect(after([1, 1, 1, 1, 1], 'c').substage[2]).toBe('c');
   });
 
-  it('stops at the top and bottom of each mode', () => {
-    let progress = emptyProgress();
-    progress.band.plop = 'D';
-    progress.band.dripDrop = 'C';
-    progress = withRecent(withRecent(progress, 'plop', [1, 1, 1, 1, 1, 1]), 'dripDrop', [1, 1, 1, 1, 1, 1]);
-    expect(endVisit(progress, 'plop').progress.band.plop).toBe('D');
-    expect(endVisit(progress, 'dripDrop').progress.band.dripDrop).toBe('C');
-    progress.band.oops = 'A';
-    progress = withRecent(progress, 'oops', [4, 4, 4, 4]);
-    expect(endVisit(progress, 'oops').progress.band.oops).toBe('A');
-    expect(endVisit(withRecent(emptyProgress(), 'tenTrick', [1, 1, 1, 1, 1, 1]), 'tenTrick').progress.band.tenTrick).toBe('D');
+  it('gives one star a visit, up to three', () => {
+    let progress = normalizeProgress();
+    const seen = [1, 2, 3, 4].map(() => {
+      progress = endVisit(progress, 3, 'oops');
+      return progress.modeStars[3].oops;
+    });
+    expect(seen).toEqual([1, 2, 3, 3]);
+    expect(progress.modeStars[2]).toEqual({});
   });
 });
 
-describe('unlocks', () => {
-  it('opens Ten Trick when Plop reaches band C, and Sampler after one Ten Trick visit', () => {
-    let progress = withRecent(emptyProgress(), 'plop', [1, 1, 1, 1, 1, 1]);
-    progress.band.plop = 'B';
-    const reached = endVisit(progress, 'plop');
-    expect(reached.progress.band.plop).toBe('C');
-    expect(reached.progress.unlocked.tenTrick).toBe(true);
-    expect(isUnlocked(reached.progress, 'tenTrick', {})).toBe(true);
-    expect(isUnlocked(reached.progress, 'sampler', {})).toBe(false);
-    const afterTen = endVisit(reached.progress, 'tenTrick');
-    expect(afterTen.progress.unlocked.sampler).toBe(true);
-    expect(afterTen.changes.unlocked).toContain('sampler');
+describe('saved progress', () => {
+  it('repairs bad values', () => {
+    const fixed = normalizeProgress({ substage: { 2: 'z', 3: 'c' }, recentTries: { 1: [1, 'x', -2, 3, 1, 1, 1, 2] }, modeStars: { 2: { plop: 9, tenTrick: 2, oops: 'many' } } });
+    expect(fixed.substage).toEqual({ 1: 'a', 2: 'a', 3: 'c', 4: 'a' });
+    expect(fixed.recentTries[1]).toEqual([3, 1, 1, 1, 2]);
+    expect(fixed.modeStars[2]).toEqual({ plop: 3 });
   });
 
-  it('opens Ten Trick after three Plop visits played at band C', () => {
-    let progress = emptyProgress();
-    progress.band.plop = 'C';
-    progress.unlocked.tenTrick = false;
-    for (let i = 0; i < 2; i += 1) {
-      progress = endVisit(progress, 'plop').progress;
-      progress.unlocked.tenTrick = false;
-      progress.band.plop = 'C';
-    }
-    expect(isUnlocked(progress, 'tenTrick', {})).toBe(true);
-    const third = endVisit(progress, 'plop');
-    expect(third.progress.bandVisits.plop.C).toBe(3);
-  });
-
-  it('unlocks every stand for a grown-up and recommends the least visited open stand', () => {
-    const progress = emptyProgress();
-    expect(isUnlocked(progress, 'tenTrick', {})).toBe(false);
-    expect(isUnlocked(progress, 'tenTrick', { unlockAll: true })).toBe(true);
-    expect(isUnlocked(progress, 'sampler', { unlockAll: true })).toBe(true);
-    progress.visits.plop = 2;
-    progress.visits.dripDrop = 0;
-    progress.visits.oops = 1;
-    expect(recommendedMode(progress, {})).toBe('dripDrop');
+  it('finds a starting level for the first version of the game', () => {
+    const level = (band, visits) => startFromOldSave({ band: { plop: 'A', dripDrop: 'A', oops: 'A', tenTrick: 'D', ...band }, visits }).level;
+    expect(level({})).toBe(1);
+    expect(level({ oops: 'B' })).toBe(2);
+    expect(level({ plop: 'C' })).toBe(3);
+    expect(level({ plop: 'D' })).toBe(3);
+    expect(level({}, { tenTrick: 1 })).toBe(3);
+    expect(startFromOldSave({}).level).toBe(1);
   });
 });

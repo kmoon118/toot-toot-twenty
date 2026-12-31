@@ -10,12 +10,14 @@ export default [
       'jump-jump-bunny/tests/**/*.js',
       'oh-no-ice-cream/src/**/*.js',
       'oh-no-ice-cream/tests/**/*.js',
+      'shared/**/*.js',
     ],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
       globals: {
         window: 'readonly',
+        globalThis: 'readonly',
         document: 'readonly',
         localStorage: 'readonly',
         AudioContext: 'readonly',

@@ -1,65 +1,75 @@
 import { describe, expect, it } from 'vitest';
-import { defaultState, defaultStorage, load, persist, resetProgress, SAVE_KEY } from '../src/app/storage/save.js';
+import { chooseLevel, invitedLevel, recordVisit } from '../../shared/levels.js';
+import { defaultState, load, persist, resetProgress, SAVE_KEY } from '../src/app/storage/save.js';
 
-function memory() {
-  const mem = {};
+function storage(value) {
+  const mem = value === undefined ? {} : { [SAVE_KEY]: typeof value === 'string' ? value : JSON.stringify(value) };
   return {
-    getItem: (k) => (Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null),
+    getItem: (k) => mem[k] ?? null,
     setItem: (k, v) => {
       mem[k] = String(v);
-    },
-    removeItem: (k) => {
-      delete mem[k];
     },
   };
 }
 
+const oldSave = {
+  v: 1,
+  settings: { muted: true, voice: false, motion: 'reduce', unlockAll: true },
+  progress: {
+    band: { plop: 'B', dripDrop: 'A', oops: 'A', tenTrick: 'D' },
+    recent: { plop: [1, 2], dripDrop: [], oops: [], tenTrick: [] },
+    visits: { plop: 5, dripDrop: 1, oops: 0, tenTrick: 0, sampler: 0 },
+    bandVisits: { plop: { C: 0 } },
+    stars: { plop: 3, dripDrop: 1, oops: 0, tenTrick: 0, sampler: 2 },
+    unlocked: { tenTrick: false, sampler: false },
+  },
+  meta: { updatedAt: 5 },
+};
+
 describe('save', () => {
-  it('round-trips a clean save', () => {
-    const storage = memory();
-    const state = defaultState();
-    state.progress.visits.plop = 2;
-    state.progress.band.plop = 'B';
-    state.settings.muted = true;
-    expect(persist(state, storage)).toBe(true);
-    const again = load(storage);
-    expect(again.progress.visits.plop).toBe(2);
-    expect(again.progress.band.plop).toBe('B');
-    expect(again.settings.muted).toBe(true);
-    expect(again.settings.voice).toBe(true);
-  });
-
-  it('replaces bad JSON, the wrong version, a bad band, and a long list', () => {
-    const storage = memory();
-    storage.setItem(SAVE_KEY, '{');
-    expect(load(storage).progress.band.plop).toBe('A');
-    storage.setItem(SAVE_KEY, JSON.stringify({ v: 2, progress: { visits: { plop: 9 } } }));
-    expect(load(storage).progress.visits.plop).toBe(0);
-    storage.setItem(SAVE_KEY, JSON.stringify({
-      v: 1,
-      progress: {
-        band: { plop: 'Z', dripDrop: 'C' },
-        recent: { plop: [1, 'x', 2, 3, 4, 5, 6, 7, 8, 9] },
-        visits: { plop: 'many' },
-      },
-    }));
-    const loaded = load(storage);
-    expect(loaded.progress.band.plop).toBe('A');
-    expect(loaded.progress.band.dripDrop).toBe('C');
-    expect(loaded.progress.recent.plop).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
-    expect(loaded.progress.visits.plop).toBe(0);
-  });
-
-  it('keeps going when storage throws and leaves the other games alone', () => {
-    const storage = memory();
-    storage.setItem('tootTootTwenty.v1', 'train');
-    storage.setItem('jumpJumpBunny.v1', 'bunny');
-    const state = defaultState();
-    persist(state, storage);
-    expect(storage.getItem('tootTootTwenty.v1')).toBe('train');
-    expect(storage.getItem('jumpJumpBunny.v1')).toBe('bunny');
+  it('starts a new child at level 1 with nothing earned', () => {
+    const state = load(storage());
     expect(SAVE_KEY).toBe('ohNoIceCream.v1');
-    const throwing = {
+    expect(state.levels).toEqual({ current: 1, visits: {}, good: {} });
+    expect(state.settings).toEqual({ muted: false, voice: true, motion: 'auto' });
+  });
+
+  it('remembers the level, the visits and the invitation', () => {
+    const store = storage();
+    const state = load(store);
+    state.levels = recordVisit(recordVisit(state.levels, 1, [1, 1, 2, 2, 4]), 1, [1, 1, 1, 1, 1]);
+    persist(state, store);
+    expect(invitedLevel(load(store).levels, 4)).toBe(2);
+    state.levels = chooseLevel(state.levels, 4);
+    persist(state, store);
+    expect(load(store).levels).toEqual({ current: 4, visits: { 1: 2 }, good: { 1: 2 } });
+  });
+
+  it('brings an old save to a fitting level and keeps what was earned', () => {
+    const store = storage(oldSave);
+    const state = load(store);
+    expect(state.levels.current).toBe(2);
+    expect(state.settings).toEqual({ muted: true, voice: false, motion: 'reduce' });
+    expect(state.progress.modeStars[2]).toEqual({ plop: 3, dripDrop: 1 });
+    expect(state.progress).toMatchObject({ band: oldSave.progress.band, stars: oldSave.progress.stars, visits: oldSave.progress.visits });
+    persist(state, store);
+    expect(load(store).progress).toEqual(state.progress);
+    expect(load(store).levels).toEqual(state.levels);
+  });
+
+  it('takes a child who already went through ten to the last step of level 3', () => {
+    const state = load(storage({ ...oldSave, progress: { ...oldSave.progress, visits: { tenTrick: 2 } } }));
+    expect(state.levels.current).toBe(3);
+    expect(state.progress.substage[3]).toBe('c');
+  });
+
+  it('survives broken saves and blocked storage', () => {
+    for (const bad of ['{', 'null', '7', { v: 2 }, { v: 1 }, { v: 1, progress: 'x', levels: 3 }, { v: 1, levels: { current: 9 } }]) {
+      const state = load(storage(bad));
+      expect(state.levels.current).toBe(1);
+      expect(state.progress.substage[1]).toBe('a');
+    }
+    const blocked = {
       getItem() {
         throw new Error('blocked');
       },
@@ -67,35 +77,14 @@ describe('save', () => {
         throw new Error('blocked');
       },
     };
-    expect(load(throwing).v).toBe(1);
-    expect(persist(defaultState(), throwing)).toBe(false);
-    const real = globalThis.localStorage;
-    Object.defineProperty(globalThis, 'localStorage', {
-      configurable: true,
-      get() {
-        throw new Error('no storage');
-      },
-    });
-    try {
-      const fallback = defaultStorage();
-      expect(persist(defaultState(), fallback)).toBe(true);
-      expect(load(fallback).settings.motion).toBe('auto');
-    } finally {
-      if (real === undefined) delete globalThis.localStorage;
-      else {
-        Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: real });
-      }
-    }
+    expect(load(blocked)).toEqual(defaultState());
+    expect(persist(defaultState(), blocked)).toBe(false);
   });
 
-  it('resets progress and the unlock switch', () => {
-    const state = defaultState();
-    state.progress.visits.sampler = 3;
-    state.settings.muted = true;
-    state.settings.unlockAll = true;
-    resetProgress(state);
-    expect(state.progress.visits.sampler).toBe(0);
+  it('resets progress and level but keeps the settings', () => {
+    const state = resetProgress(load(storage(oldSave)));
+    expect(state.levels.current).toBe(1);
+    expect(state.progress).toEqual(defaultState().progress);
     expect(state.settings.muted).toBe(true);
-    expect(state.settings.unlockAll).toBe(false);
   });
 });

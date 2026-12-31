@@ -1,38 +1,22 @@
-export const MODES = Object.freeze(['plop', 'dripDrop', 'oops', 'tenTrick', 'sampler']);
-export const PLAYABLE = Object.freeze(['plop', 'dripDrop', 'oops', 'tenTrick']);
+export const MAX_LEVEL = 4;
 export const TRIP_LENGTH = 5;
-export const RECENT_CAP = 8;
+export const STAGES = Object.freeze(['a', 'b', 'c']);
 
-export const BAND_LADDER = Object.freeze({
-  plop: Object.freeze(['A', 'B', 'C', 'D']),
-  dripDrop: Object.freeze(['A', 'B', 'C']),
-  oops: Object.freeze(['A', 'B', 'C']),
-  tenTrick: Object.freeze(['D']),
+/** Cards on the boardwalk, in teaching order. */
+export const MODES_BY_LEVEL = Object.freeze({
+  1: Object.freeze(['plop', 'oops']),
+  2: Object.freeze(['plop', 'dripDrop', 'oops', 'compare']),
+  3: Object.freeze(['plop', 'tenTrick', 'oops', 'compare']),
+  4: Object.freeze(['plop', 'dripDrop', 'oops', 'compare']),
 });
 
-export const MODE_COPY = Object.freeze({
-  plop: { name: 'Plop!', label: 'Plop' },
-  dripDrop: { name: 'Drip Drop', label: 'Drip Drop' },
-  oops: { name: 'Oops!', label: 'Oops' },
-  tenTrick: { name: 'Ten Trick', label: 'Ten Trick' },
-  sampler: { name: 'Sundae Sampler', label: 'Sundae Sampler' },
+export const MODE_INFO = Object.freeze({
+  plop: { name: 'Plop!', card: 'plop' },
+  dripDrop: { name: 'Drip Drop', card: 'drip' },
+  oops: { name: 'Oops!', card: 'oops' },
+  tenTrick: { name: 'Ten Trick', card: 'tentrick' },
+  compare: { name: 'Twin Cones', card: 'compare' },
 });
 
 export const FLAVOURS = Object.freeze(['strawberry', 'vanilla', 'mint', 'chocolate', 'blueberry']);
-
-export const CUSTOMERS = Object.freeze([
-  'duck',
-  'bunny',
-  'puppy',
-  'kitten',
-  'pig',
-  'chick',
-  'bear',
-  'frog',
-  'fox',
-  'panda',
-]);
-
-export function defaultBand(mode) {
-  return mode === 'tenTrick' ? 'D' : 'A';
-}
+export const CUSTOMERS = Object.freeze(['bear', 'bunny', 'puppy', 'kitten', 'duck', 'frog', 'fox']);

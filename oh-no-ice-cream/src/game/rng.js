@@ -19,3 +19,7 @@ export function shuffle(list, rng) {
   }
   return a;
 }
+
+export function pick(list, rng) {
+  return list[Math.floor(rng() * list.length)];
+}

@@ -1,110 +1,50 @@
-import { emptyProgress } from '../../game/progress.js';
+import { normalizeLevels } from '../../../../shared/levels.js';
+import { MAX_LEVEL } from '../../game/modes.js';
+import { normalizeProgress, startFromOldSave } from '../../game/progress.js';
 
 export const SAVE_KEY = 'ohNoIceCream.v1';
+const MOTIONS = ['auto', 'reduce', 'full'];
 
-const BANDS = {
-  plop: ['A', 'B', 'C', 'D'],
-  dripDrop: ['A', 'B', 'C'],
-  oops: ['A', 'B', 'C'],
-  tenTrick: ['D'],
-};
-const MOTIONS = new Set(['auto', 'reduce', 'full']);
-
-export function defaultState() {
+function readState(raw) {
+  const isOld = raw.progress && !raw.levels;
+  const start = isOld ? startFromOldSave(raw.progress) : { level: 1, progress: raw.progress };
   return {
     v: 1,
-    settings: { muted: false, voice: true, motion: 'auto', unlockAll: false },
-    progress: emptyProgress(),
-    meta: { updatedAt: 0 },
+    settings: {
+      muted: Boolean(raw.settings?.muted),
+      voice: raw.settings?.voice !== false,
+      motion: MOTIONS.includes(raw.settings?.motion) ? raw.settings.motion : 'auto',
+    },
+    levels: normalizeLevels(raw.levels, MAX_LEVEL, start.level),
+    progress: normalizeProgress(start.progress),
+    meta: { updatedAt: Number(raw.meta?.updatedAt) || 0 },
   };
 }
 
-function memoryStorage() {
-  const mem = {};
-  return {
-    getItem: (k) => (Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null),
-    setItem: (k, v) => {
-      mem[k] = String(v);
-    },
-    removeItem: (k) => {
-      delete mem[k];
-    },
-  };
+export function defaultState() {
+  return readState({});
 }
 
-export function defaultStorage() {
+function browserStorage() {
+  // Safari can throw on the bare read when storage is blocked.
   try {
-    const ls = globalThis.localStorage;
-    if (!ls) return memoryStorage();
-    const probe = '__oic_probe';
-    ls.setItem(probe, '1');
-    ls.removeItem(probe);
-    return ls;
+    return globalThis.localStorage;
   } catch {
-    return memoryStorage();
+    return undefined;
   }
 }
 
-function countList(value) {
-  if (!Array.isArray(value)) return [];
-  return value.filter((n) => Number.isFinite(n)).slice(-8);
-}
-
-function count(value, fallback = 0) {
-  return Number.isFinite(value) ? value : fallback;
-}
-
-function starCount(value) {
-  return Math.max(0, Math.min(3, Math.round(count(value, 0))));
-}
-
-export function load(storage = defaultStorage()) {
+export function load(storage = browserStorage()) {
   try {
-    const raw = storage.getItem(SAVE_KEY);
-    if (!raw) return defaultState();
-    const parsed = JSON.parse(raw);
-    if (!parsed || parsed.v !== 1) return defaultState();
-    const base = defaultState();
-    const incoming = parsed.progress || {};
-    const band = { ...base.progress.band };
-    for (const mode of Object.keys(BANDS)) {
-      const value = incoming.band?.[mode];
-      band[mode] = BANDS[mode].includes(value) ? value : base.progress.band[mode];
-    }
-    const recent = {};
-    for (const mode of Object.keys(base.progress.recent)) recent[mode] = countList(incoming.recent?.[mode]);
-    const visits = {};
-    for (const mode of Object.keys(base.progress.visits)) visits[mode] = count(incoming.visits?.[mode]);
-    const stars = {};
-    for (const mode of Object.keys(base.progress.stars)) stars[mode] = starCount(incoming.stars?.[mode]);
-    const motion = MOTIONS.has(parsed.settings?.motion) ? parsed.settings.motion : 'auto';
-    return {
-      v: 1,
-      settings: {
-        muted: Boolean(parsed.settings?.muted),
-        voice: parsed.settings?.voice !== false,
-        motion,
-        unlockAll: Boolean(parsed.settings?.unlockAll),
-      },
-      progress: {
-        band,
-        recent,
-        visits,
-        bandVisits: { plop: { C: count(incoming.bandVisits?.plop?.C) } },
-        stars,
-        unlocked: {
-          tenTrick: Boolean(incoming.unlocked?.tenTrick),
-          sampler: Boolean(incoming.unlocked?.sampler),
-        },
-      },
-      meta: { updatedAt: count(parsed.meta?.updatedAt) },
-    };
+    const raw = JSON.parse(storage.getItem(SAVE_KEY));
+    return raw?.v === 1 ? readState(raw) : defaultState();
   } catch {
     return defaultState();
   }
 }
 
-export function persist(state, storage = defaultStorage()) {
+/** Without storage the game still plays; it just forgets on reload. */
+export function persist(state, storage = browserStorage()) {
   try {
     state.meta.updatedAt = Date.now();
     storage.setItem(SAVE_KEY, JSON.stringify(state));
@@ -115,8 +55,6 @@ export function persist(state, storage = defaultStorage()) {
 }
 
 export function resetProgress(state) {
-  const fresh = defaultState();
-  state.progress = fresh.progress;
-  state.settings.unlockAll = false;
-  return state;
+  const { levels, progress } = defaultState();
+  return Object.assign(state, { levels, progress });
 }

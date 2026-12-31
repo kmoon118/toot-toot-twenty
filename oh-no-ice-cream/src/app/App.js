@@ -1,114 +1,105 @@
-import { createAudioManager } from './audio/AudioManager.js';
-import { computeLayout, viewportSize } from './layoutMode.js';
+import { createSound } from '../../../shared/sound.js';
+import { el } from '../ui/dom.js';
+import { renderScenery } from '../ui/Scenery.js';
+import { ignoreTapsBriefly } from './input/pointer.js';
+import { createScope } from './scope.js';
 import { renderMapScreen } from './screens/MapScreen.js';
 import { renderParadeScreen } from './screens/ParadeScreen.js';
 import { renderPlayScreen } from './screens/PlayScreen.js';
 import { renderSettingsScreen } from './screens/SettingsScreen.js';
 import { renderTitleScreen } from './screens/TitleScreen.js';
 import { load, persist } from './storage/save.js';
-import { applyMuteButtonState } from '../ui/MuteButton.js';
 
+const SCREENS = {
+  title: renderTitleScreen,
+  map: renderMapScreen,
+  play: renderPlayScreen,
+  parade: renderParadeScreen,
+  settings: renderSettingsScreen,
+};
+/** Speech waits for the sound effect before it. */
+const AFTER_SOUND_MS = 350;
+
+/**
+ * A screen is `render(root, ctx, params)`. It may return `resize()`, called when
+ * the visible size changes, and `pause()` / `resume()` for a hidden tab.
+ */
 export function boot(appEl) {
   const save = load();
-  let stack = [{ name: 'title', params: {} }];
-  let cleanup = null;
-  const captionEl = document.createElement('div');
-  captionEl.className = 'caption';
-  captionEl.setAttribute('aria-live', 'polite');
+  const scope = createScope();
+  const sound = createSound({ getSettings: () => save.settings });
+  const root = el('screen-root');
+  const shell = el('shell', { kids: [renderScenery(), root] });
+  appEl.replaceChildren(shell);
+  let screen = null;
 
   const ctx = {
     save,
-    audio: null,
+    sound,
     go,
-    close,
-    toggleMute,
+    later: scope.later,
+    /** Stops timers and speech; also runs on every change of screen. */
+    hush() {
+      scope.clear();
+      sound.stopVoice();
+    },
+    speak(text) {
+      scope.later(() => sound.say(text), AFTER_SOUND_MS);
+    },
+    store() {
+      persist(save);
+    },
+    toggleMute() {
+      save.settings.muted = !save.settings.muted;
+      persist(save);
+      sound.setMuted();
+    },
+    size: () => ({ w: root.clientWidth, h: root.clientHeight }),
     reduceMotion,
+    syncMotion,
   };
 
-  ctx.audio = createAudioManager({
-    getSettings: () => save.settings,
-    captionEl,
-  });
-
   function reduceMotion() {
-    if (save.settings.motion === 'reduce') return true;
-    if (save.settings.motion === 'full') return false;
-    try {
-      return matchMedia('(prefers-reduced-motion: reduce)').matches;
-    } catch {
-      return false;
-    }
+    const { motion } = save.settings;
+    if (motion !== 'auto') return motion === 'reduce';
+    return matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
-  function syncMuteButtons() {
-    const muted = Boolean(save.settings.muted);
-    appEl.querySelectorAll('[data-mute-btn]').forEach((btn) => applyMuteButtonState(btn, muted));
-  }
-
-  function toggleMute() {
-    save.settings.muted = !save.settings.muted;
-    persist(save);
-    const top = stack[stack.length - 1];
-    if (top.name === 'play' || top.name === 'parade') syncMuteButtons();
-    else render();
-  }
-
-  function go(name, params = {}) {
-    ctx.audio.unlock();
-    if (name === 'settings') stack.push({ name, params });
-    else if (name === 'title') stack = [{ name: 'title', params: {} }];
-    else if (name === 'map') stack = [{ name: 'title', params: {} }, { name: 'map', params }];
-    else if (name === 'play' || name === 'parade') {
-      stack = [
-        { name: 'title', params: {} },
-        { name: 'map', params: {} },
-        { name, params },
-      ];
-    }
-    render();
-  }
-
-  function close() {
-    if (stack.length > 1 && stack[stack.length - 1].name === 'settings') stack.pop();
-    render();
-  }
-
-  function applyLayout() {
-    const { width, height } = viewportSize();
-    document.documentElement.dataset.layout = computeLayout(width, height);
+  function syncMotion() {
     document.documentElement.classList.toggle('reduce-motion', reduceMotion());
   }
 
-  function render() {
-    if (cleanup) {
-      cleanup();
-      cleanup = null;
+  function go(name, params = {}) {
+    ignoreTapsBriefly();
+    ctx.hush();
+    syncMotion();
+    root.replaceChildren();
+    root.dataset.screen = name;
+    screen = SCREENS[name](root, ctx, params) || {};
+    screen.resize?.();
+  }
+
+  function syncSize() {
+    const vv = window.visualViewport;
+    shell.style.top = `${Math.round(vv?.offsetTop ?? 0)}px`;
+    shell.style.left = `${Math.round(vv?.offsetLeft ?? 0)}px`;
+    shell.style.width = `${Math.floor(vv?.width ?? window.innerWidth)}px`;
+    shell.style.height = `${Math.floor(vv?.height ?? window.innerHeight)}px`;
+    screen?.resize?.();
+  }
+
+  window.addEventListener('resize', syncSize);
+  window.visualViewport?.addEventListener('resize', syncSize);
+  window.visualViewport?.addEventListener('scroll', syncSize);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      screen.resume?.();
+      return;
     }
-    applyLayout();
-    const top = stack[stack.length - 1];
-    const shell = document.createElement('div');
-    shell.className = 'shell';
-    appEl.replaceChildren(shell);
-    shell.appendChild(captionEl);
-    const inner = document.createElement('div');
-    inner.className = 'screen-root';
-    shell.appendChild(inner);
-    if (top.name === 'title') renderTitleScreen(inner, ctx);
-    else if (top.name === 'map') renderMapScreen(inner, ctx, top.params);
-    else if (top.name === 'settings') renderSettingsScreen(inner, ctx);
-    else if (top.name === 'play') cleanup = renderPlayScreen(inner, ctx, top.params) || null;
-    else if (top.name === 'parade') cleanup = renderParadeScreen(inner, ctx, top.params) || null;
-  }
-
-  function onViewportChange() {
-    applyLayout();
-    const top = stack[stack.length - 1];
-    if (top.name !== 'play') render();
-  }
-
-  window.addEventListener('resize', onViewportChange);
-  window.visualViewport?.addEventListener('resize', onViewportChange);
-  appEl.addEventListener('pointerdown', () => ctx.audio.unlock());
-  render();
-  return ctx;
+    sound.stopVoice();
+    screen.pause?.();
+  });
+  appEl.addEventListener('pointerdown', () => sound.unlock());
+  syncSize();
+  go('title');
 }

@@ -1,98 +1,61 @@
-import { BAND_LADDER, MODES, RECENT_CAP } from './modes.js';
+import { MAX_LEVEL, MODES_BY_LEVEL, STAGES } from './modes.js';
 
-export function emptyProgress() {
+const RECENT = 5;
+const LEVEL_NUMBERS = Array.from({ length: MAX_LEVEL }, (_, i) => i + 1);
+const perLevel = (make) => Object.fromEntries(LEVEL_NUMBERS.map((l) => [l, make(l)]));
+
+const starCount = (n) => (Number.isInteger(n) ? Math.max(0, Math.min(3, n)) : 0);
+
+/** Fills in what is missing. Keeps fields from the first version of the game, so nothing earned is lost. */
+export function normalizeProgress(raw = {}) {
+  const stars = (level) => Object.fromEntries(
+    MODES_BY_LEVEL[level].map((mode) => [mode, starCount(raw.modeStars?.[level]?.[mode])]).filter(([, n]) => n),
+  );
   return {
-    band: { plop: 'A', dripDrop: 'A', oops: 'A', tenTrick: 'D' },
-    recent: { plop: [], dripDrop: [], oops: [], tenTrick: [] },
-    visits: { plop: 0, dripDrop: 0, oops: 0, tenTrick: 0, sampler: 0 },
-    bandVisits: { plop: { C: 0 } },
-    stars: { plop: 0, dripDrop: 0, oops: 0, tenTrick: 0, sampler: 0 },
-    unlocked: { tenTrick: false, sampler: false },
+    ...raw,
+    substage: perLevel((l) => (STAGES.includes(raw.substage?.[l]) ? raw.substage[l] : 'a')),
+    recentTries: perLevel((l) => {
+      const list = raw.recentTries?.[l];
+      return Array.isArray(list) ? list.filter((n) => Number.isInteger(n) && n > 0).slice(-RECENT) : [];
+    }),
+    modeStars: perLevel(stars),
   };
 }
 
-export function recordSolve(progress, mode, tries) {
-  if (!Object.prototype.hasOwnProperty.call(progress.recent, mode)) return progress;
-  const recent = [...(progress.recent[mode] || []), tries].slice(-RECENT_CAP);
-  return { ...progress, recent: { ...progress.recent, [mode]: recent } };
-}
-
-function moveUp(recent) {
-  const last = (recent || []).slice(-6);
-  return last.length >= 6 && last.filter((n) => n <= 2).length >= 5;
-}
-
-function moveDown(recent) {
-  const last = (recent || []).slice(-4);
-  return last.length >= 4 && last.filter((n) => n >= 4).length >= 2;
-}
-
-export function endVisit(progress, mode) {
-  const visits = { ...progress.visits, [mode]: (progress.visits[mode] || 0) + 1 };
-  const band = { ...progress.band };
-  const recent = {
-    plop: [...progress.recent.plop],
-    dripDrop: [...progress.recent.dripDrop],
-    oops: [...progress.recent.oops],
-    tenTrick: [...progress.recent.tenTrick],
+/** Where a save from the first version starts: its bands were 5, 10, teens, through ten. */
+export function startFromOldSave(old = {}) {
+  const bands = ['plop', 'dripDrop', 'oops'].map((mode) => old.band?.[mode]);
+  const throughTen = bands.includes('D') || old.visits?.tenTrick > 0;
+  let level = 1;
+  if (bands.includes('B')) level = 2;
+  if (bands.includes('C') || throughTen) level = 3;
+  const progress = {
+    ...old,
+    substage: throughTen ? { 3: 'c' } : {},
+    modeStars: { [level]: old.stars },
   };
-  const stars = { ...progress.stars, [mode]: Math.min(3, (progress.stars[mode] || 0) + 1) };
-  const unlocked = { ...progress.unlocked };
-  const bandVisits = { plop: { C: progress.bandVisits?.plop?.C || 0 } };
-  const changes = { up: [], down: [], unlocked: [] };
-  const playedPlopBand = band.plop;
-  const checking = mode === 'sampler' ? ['plop', 'dripDrop', 'oops', 'tenTrick'] : [mode];
+  return { level, progress };
+}
 
-  for (const name of checking) {
-    const ladder = BAND_LADDER[name];
-    if (!ladder || ladder.length < 2) continue;
-    let index = ladder.indexOf(band[name]);
-    if (index < 0) index = 0;
-    if (moveUp(recent[name]) && index < ladder.length - 1) {
-      band[name] = ladder[index + 1];
-      recent[name] = [];
-      changes.up.push(name);
-    } else if (moveDown(recent[name]) && index > 0) {
-      band[name] = ladder[index - 1];
-      recent[name] = [];
-      changes.down.push(name);
-    }
-  }
+export function recordSolve(progress, level, tries) {
+  const recent = [...progress.recentTries[level], tries].slice(-RECENT);
+  return { ...progress, recentTries: { ...progress.recentTries, [level]: recent } };
+}
 
-  if (mode === 'plop' && playedPlopBand === 'C') bandVisits.plop.C += 1;
+function stageStep(recent) {
+  if (recent.length >= RECENT && recent.filter((n) => n <= 2).length >= 4) return 1;
+  return recent.slice(-4).filter((n) => n >= 4).length >= 2 ? -1 : 0;
+}
 
-  if ((band.plop === 'C' || band.plop === 'D' || bandVisits.plop.C >= 3) && !unlocked.tenTrick) {
-    unlocked.tenTrick = true;
-    changes.unlocked.push('tenTrick');
-  }
-  if (visits.tenTrick >= 1 && !unlocked.sampler) {
-    unlocked.sampler = true;
-    changes.unlocked.push('sampler');
-  }
-
+/** Adds a star stamp and moves the hidden step inside the level. */
+export function endVisit(progress, level, mode) {
+  const stage = STAGES.indexOf(progress.substage[level]);
+  const next = Math.max(0, Math.min(STAGES.length - 1, stage + stageStep(progress.recentTries[level])));
+  const stars = progress.modeStars[level];
   return {
-    progress: { ...progress, visits, band, recent, stars, unlocked, bandVisits },
-    changes,
+    ...progress,
+    substage: { ...progress.substage, [level]: STAGES[next] },
+    recentTries: next === stage ? progress.recentTries : { ...progress.recentTries, [level]: [] },
+    modeStars: { ...progress.modeStars, [level]: { ...stars, [mode]: starCount((stars[mode] || 0) + 1) } },
   };
-}
-
-export function isUnlocked(progress, mode, settings) {
-  if (settings?.unlockAll) return true;
-  if (mode === 'plop' || mode === 'dripDrop' || mode === 'oops') return true;
-  if (mode === 'tenTrick') {
-    return Boolean(progress.unlocked?.tenTrick)
-      || progress.band?.plop === 'C'
-      || progress.band?.plop === 'D'
-      || (progress.bandVisits?.plop?.C || 0) >= 3;
-  }
-  if (mode === 'sampler') {
-    return Boolean(progress.unlocked?.sampler) || (progress.visits?.tenTrick || 0) >= 1;
-  }
-  return false;
-}
-
-export function recommendedMode(progress, settings) {
-  const open = MODES.filter((mode) => isUnlocked(progress, mode, settings));
-  open.sort((a, b) => (progress.visits[a] || 0) - (progress.visits[b] || 0));
-  return open[0] || 'plop';
 }
